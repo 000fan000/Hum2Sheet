@@ -21,10 +21,8 @@ const App: React.FC = () => {
   const streamRef = useRef<MediaStream | null>(null);
   const recordingNotesRef = useRef<DetectedNote[]>([]);
   const lastPitchRef = useRef<number>(-1);
-  const lastTimeRef = useRef<number>(0);
   const noteStartTimeRef = useRef<number>(0);
 
-  // Animation frame for pitch detection
   const detectionFrameRef = useRef<number>();
 
   const startPitchDetection = useCallback(() => {
@@ -33,21 +31,21 @@ const App: React.FC = () => {
     const buffer = new Float32Array(2048);
     
     const detect = () => {
-      analyserRef.current!.getFloatTimeDomainData(buffer);
-      const pitch = autoCorrelate(buffer, audioContextRef.current!.sampleRate);
+      if (!analyserRef.current || !audioContextRef.current) return;
+      
+      analyserRef.current.getFloatTimeDomainData(buffer);
+      const pitch = autoCorrelate(buffer, audioContextRef.current.sampleRate);
       
       const now = performance.now() / 1000;
 
-      if (pitch !== -1 && pitch > 50 && pitch < 1500) { // Valid range for humming
+      if (pitch !== -1 && pitch > 50 && pitch < 1500) { 
         const midi = freqToMidi(pitch);
         setCurrentPitch(pitch);
 
-        // Logic to detect "new" notes vs continuing same note
         if (Math.abs(midi - lastPitchRef.current) > 0.8) {
-          // If we had a previous note, save it
           if (lastPitchRef.current !== -1) {
             const duration = now - noteStartTimeRef.current;
-            if (duration > 0.08) { // Minimum note duration (80ms)
+            if (duration > 0.08) {
               recordingNotesRef.current.push({
                 midi: Math.round(lastPitchRef.current),
                 name: midiToName(Math.round(lastPitchRef.current)),
@@ -57,12 +55,10 @@ const App: React.FC = () => {
               });
             }
           }
-          // Start new note
           lastPitchRef.current = midi;
           noteStartTimeRef.current = now;
         }
       } else {
-        // Silence detected
         if (lastPitchRef.current !== -1) {
           const duration = now - noteStartTimeRef.current;
           if (duration > 0.08) {
@@ -114,21 +110,22 @@ const App: React.FC = () => {
   };
 
   const stopRecording = () => {
-    if (detectionFrameRef.current) cancelAnimationFrame(detectionFrameRef.current);
-    
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach(track => track.stop());
-    }
-    
-    if (audioContextRef.current) {
-      audioContextRef.current.close();
+    try {
+      if (detectionFrameRef.current) cancelAnimationFrame(detectionFrameRef.current);
+      if (streamRef.current) streamRef.current.getTracks().forEach(track => track.stop());
+      if (audioContextRef.current && audioContextRef.current.state !== 'closed') {
+        audioContextRef.current.close().catch(console.error);
+      }
+    } catch (e) {
+      console.error("Cleanup error during stop:", e);
     }
 
     setIsRecording(false);
-    setDetectedNotes([...recordingNotesRef.current]);
+    const finalNotes = [...recordingNotesRef.current];
+    setDetectedNotes(finalNotes);
     
-    if (recordingNotesRef.current.length > 2) {
-      handleTranscription(recordingNotesRef.current);
+    if (finalNotes.length > 2) {
+      handleTranscription(finalNotes);
     } else {
       setError("No melody detected. Try humming clearly for a few seconds.");
     }
@@ -137,7 +134,9 @@ const App: React.FC = () => {
   const cancelRecording = () => {
     if (detectionFrameRef.current) cancelAnimationFrame(detectionFrameRef.current);
     if (streamRef.current) streamRef.current.getTracks().forEach(track => track.stop());
-    if (audioContextRef.current) audioContextRef.current.close();
+    if (audioContextRef.current && audioContextRef.current.state !== 'closed') {
+      audioContextRef.current.close().catch(console.error);
+    }
     
     setIsRecording(false);
     setDetectedNotes([]);
@@ -162,84 +161,83 @@ const App: React.FC = () => {
     setDetectedNotes([]);
     setError(null);
     setCurrentPitch(-1);
+    setIsRecording(false);
   };
 
   return (
-    <div className="min-h-screen flex flex-col items-center py-8 px-4 sm:px-6 lg:px-8">
-      {/* Header */}
-      <header className="w-full max-w-4xl flex items-center justify-between mb-8">
-        <div className="flex items-center gap-3">
-          <div className="bg-blue-600 p-2 rounded-lg text-white shadow-lg">
-            <Music size={28} />
+    <div className="min-h-screen bg-white sm:bg-gray-50 flex flex-col items-center selection:bg-blue-100">
+      {/* Header - Simple & Compact */}
+      <header className="w-full bg-white border-b border-gray-100 px-6 py-4 flex items-center justify-between sticky top-0 z-30">
+        <div className="flex items-center gap-2.5">
+          <div className="bg-blue-600 p-1.5 rounded-lg text-white">
+            <Music size={20} />
           </div>
-          <div>
-            <h1 className="text-2xl font-bold text-gray-900 tracking-tight">Hum2Sheet</h1>
-            <p className="text-sm text-gray-500 font-medium">Melody to Music Sheet</p>
-          </div>
+          <h1 className="text-lg font-bold text-gray-900 tracking-tight">Hum2Sheet</h1>
         </div>
         <button 
           onClick={reset}
-          className="p-2 text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded-full transition-all"
+          className="p-2 text-gray-400 hover:text-blue-600 active:bg-blue-50 rounded-full transition-all"
+          aria-label="Reset"
         >
-          <RefreshCcw size={20} />
+          <RefreshCcw size={18} />
         </button>
       </header>
 
-      <main className="w-full max-w-4xl space-y-6">
-        {/* Main Control Card */}
-        <section className="bg-white rounded-2xl shadow-sm border border-gray-200 p-8 text-center relative overflow-hidden">
+      <main className="w-full max-w-lg flex-1 flex flex-col px-4 py-6 sm:py-10 gap-6">
+        
+        {/* State Container */}
+        <section className="flex-1 flex flex-col justify-center">
+          
           {!transcription && !isTranscribing && (
-            <div className="space-y-6">
-              <div className="flex flex-col items-center justify-center mb-4">
-                <div className={`relative p-8 rounded-full transition-all duration-300 ${isRecording ? 'bg-red-50 scale-105' : 'bg-blue-50'}`}>
+            <div className="space-y-8 animate-in fade-in duration-500">
+              <div className="text-center space-y-2">
+                <h2 className="text-2xl sm:text-3xl font-bold text-gray-900 leading-tight">
+                  {isRecording ? "Recording..." : "Hum your melody"}
+                </h2>
+                <p className="text-gray-500 text-base">
+                  {isRecording 
+                    ? "Keep humming clearly!" 
+                    : "Tap the mic and sing a tune."}
+                </p>
+              </div>
+
+              <div className="flex flex-col items-center justify-center py-6">
+                <div className={`relative p-12 sm:p-14 rounded-full transition-all duration-500 ${isRecording ? 'bg-red-50 scale-105' : 'bg-blue-50'}`}>
                   {isRecording ? (
-                    <div className="flex flex-col items-center gap-4">
-                       <button 
-                        onClick={stopRecording}
-                        className="bg-red-500 hover:bg-red-600 text-white p-6 rounded-full shadow-xl transition-all active:scale-95 animate-pulse z-10"
-                      >
-                        <Square size={32} fill="currentColor" />
-                      </button>
-                      <span className="text-red-600 font-bold tracking-widest text-xs uppercase animate-pulse">
-                        STOP
-                      </span>
-                    </div>
+                    <button 
+                      onClick={stopRecording}
+                      type="button"
+                      className="bg-red-500 hover:bg-red-600 text-white w-24 h-24 sm:w-28 sm:h-28 rounded-full shadow-2xl shadow-red-200 flex flex-col items-center justify-center gap-1 transition-all active:scale-90 animate-pulse z-20 relative"
+                    >
+                      <Square size={32} fill="currentColor" />
+                      <span className="text-[10px] font-black tracking-tighter uppercase">STOP</span>
+                    </button>
                   ) : (
                     <button 
                       onClick={startRecording}
-                      className="bg-blue-600 hover:bg-blue-700 text-white p-6 rounded-full shadow-xl transition-all active:scale-95"
+                      type="button"
+                      className="bg-blue-600 hover:bg-blue-700 text-white w-24 h-24 sm:w-28 sm:h-28 rounded-full shadow-2xl shadow-blue-200 flex items-center justify-center transition-all active:scale-90 z-20 relative"
                     >
-                      <Mic size={32} />
+                      <Mic size={40} />
                     </button>
                   )}
                   {isRecording && (
-                    <div className="absolute inset-0 rounded-full border-2 border-red-200 animate-ping opacity-75" />
+                    <div className="absolute inset-0 rounded-full border-4 border-red-200 animate-ping opacity-40 pointer-events-none z-10" />
                   )}
                 </div>
                 
                 {isRecording && (
                    <button 
                     onClick={cancelRecording}
-                    className="mt-4 flex items-center gap-1 text-gray-400 hover:text-gray-600 text-sm font-medium transition-colors"
+                    className="mt-8 px-4 py-2 flex items-center gap-2 text-gray-400 hover:text-red-500 text-sm font-semibold transition-colors z-20"
                   >
-                    <X size={14} /> Cancel Recording
+                    <X size={16} /> Cancel
                   </button>
                 )}
               </div>
 
-              <div>
-                <h2 className="text-xl font-semibold text-gray-800">
-                  {isRecording ? "Recording your melody..." : "Ready to hum?"}
-                </h2>
-                <p className="text-gray-500 mt-2">
-                  {isRecording 
-                    ? "Keep humming until you're finished, then hit the STOP button!" 
-                    : "Click the mic and hum a simple tune to see the magic happen."}
-                </p>
-              </div>
-
               {isRecording && (
-                <div className="max-w-md mx-auto">
+                <div className="w-full px-2">
                   <Visualizer analyser={analyserRef.current} currentPitch={currentPitch} />
                 </div>
               )}
@@ -247,95 +245,103 @@ const App: React.FC = () => {
           )}
 
           {isTranscribing && (
-            <div className="py-12 space-y-4">
-              <div className="flex justify-center">
-                <Loader2 size={48} className="text-blue-600 animate-spin" />
+            <div className="py-20 space-y-6 text-center animate-in zoom-in-95 duration-300">
+              <div className="relative flex justify-center">
+                <div className="absolute inset-0 bg-blue-100 rounded-full scale-150 blur-3xl opacity-20"></div>
+                <Loader2 size={64} className="text-blue-600 animate-spin relative z-10" />
               </div>
-              <h2 className="text-xl font-semibold text-gray-800">Transcribing Melody...</h2>
-              <p className="text-gray-500 max-w-sm mx-auto">
-                Our AI is analyzing your pitch, inferring the key signature, and drafting your musical score.
-              </p>
+              <div className="space-y-2">
+                <h2 className="text-2xl font-bold text-gray-900">Transcribing...</h2>
+                <p className="text-gray-500 max-w-xs mx-auto text-sm">
+                  Our AI is cleaning up the audio and writing your musical score.
+                </p>
+              </div>
             </div>
           )}
 
           {transcription && (
-            <div className="animate-in fade-in slide-in-from-bottom-4 duration-500">
-              <div className="flex items-center justify-between mb-6">
-                <div className="text-left">
-                  <h2 className="text-2xl font-bold text-gray-900">{transcription.title}</h2>
-                  <div className="flex gap-4 mt-1 text-sm text-gray-500">
-                    <span className="flex items-center gap-1">
-                      <Music size={14} /> Key: {transcription.key}
-                    </span>
-                    <span className="flex items-center gap-1">
-                      <ChevronRight size={14} /> Time: {transcription.timeSignature}
-                    </span>
+            <div className="animate-in fade-in slide-in-from-bottom-6 duration-700 flex flex-col h-full gap-6">
+              <div className="space-y-4">
+                <div className="flex items-start justify-between">
+                  <div className="space-y-1">
+                    <h2 className="text-2xl font-extrabold text-gray-900 leading-none">{transcription.title}</h2>
+                    <div className="flex gap-3 text-xs font-bold text-gray-400 uppercase tracking-widest">
+                      <span className="flex items-center gap-1 bg-gray-100 px-2 py-0.5 rounded">
+                        Key: {transcription.key}
+                      </span>
+                      <span className="flex items-center gap-1 bg-gray-100 px-2 py-0.5 rounded">
+                        {transcription.timeSignature}
+                      </span>
+                    </div>
                   </div>
-                </div>
-                <div className="flex gap-2">
-                   <button 
+                  <button 
                     onClick={reset}
-                    className="flex items-center gap-2 px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg transition-colors font-medium text-sm"
+                    className="p-2 text-gray-400 hover:text-blue-600 bg-gray-50 rounded-lg transition-colors"
                   >
-                    <RefreshCcw size={16} /> New Recording
-                  </button>
-                  <button className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg shadow-md transition-all font-medium text-sm">
-                    <Save size={16} /> Save
+                    <RefreshCcw size={18} />
                   </button>
                 </div>
-              </div>
-              
-              <div className="bg-gray-50 rounded-xl p-6 min-h-[300px] flex items-center justify-center border border-dashed border-gray-200">
-                <MusicSheet abc={transcription.abc} />
+
+                <div className="bg-white sm:bg-gray-50 rounded-2xl p-4 sm:p-6 min-h-[300px] flex items-center justify-center border border-gray-100 sm:border-dashed sm:border-gray-200 overflow-x-auto">
+                  <MusicSheet abc={transcription.abc} />
+                </div>
+
+                <div className="grid grid-cols-2 gap-3 pt-2">
+                  <button 
+                    onClick={reset}
+                    className="w-full py-4 px-4 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl transition-all font-bold text-sm active:scale-95"
+                  >
+                    Try Again
+                  </button>
+                  <button className="w-full py-4 px-4 bg-blue-600 hover:bg-blue-700 text-white rounded-xl shadow-lg shadow-blue-100 transition-all font-bold text-sm flex items-center justify-center gap-2 active:scale-95">
+                    <Save size={18} /> Save
+                  </button>
+                </div>
               </div>
             </div>
           )}
         </section>
 
         {error && (
-          <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-lg flex items-center gap-3 animate-shake">
-            <Info size={18} />
-            <p className="text-sm font-medium">{error}</p>
+          <div className="bg-red-50 border border-red-100 text-red-700 px-4 py-4 rounded-xl flex items-start gap-3 animate-in slide-in-from-top-2">
+            <Info size={20} className="mt-0.5 shrink-0" />
+            <p className="text-sm font-semibold">{error}</p>
           </div>
         )}
 
-        {/* Tips Section */}
+        {/* Info/Tips Section - Mobile Optimized Stacking */}
         {!isRecording && !isTranscribing && !transcription && (
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mt-8">
-            <div className="bg-white p-6 rounded-xl border border-gray-100 shadow-sm">
-              <div className="bg-blue-50 w-10 h-10 flex items-center justify-center rounded-lg text-blue-600 mb-4">
-                <Mic size={20} />
+          <div className="space-y-4 pt-4 border-t border-gray-100">
+            <h3 className="text-xs font-black text-gray-300 uppercase tracking-[0.2em] mb-2">Tips for success</h3>
+            <div className="grid grid-cols-1 gap-3">
+              <div className="flex items-center gap-4 p-4 bg-gray-50 rounded-xl border border-gray-100">
+                <div className="bg-blue-100 p-2.5 rounded-lg text-blue-600">
+                  <Mic size={18} />
+                </div>
+                <div>
+                  <h4 className="font-bold text-gray-900 text-sm">"La la la"</h4>
+                  <p className="text-xs text-gray-500">Hum clear, distinct syllables.</p>
+                </div>
               </div>
-              <h3 className="font-semibold text-gray-900 mb-2">Clear Humming</h3>
-              <p className="text-sm text-gray-500 leading-relaxed">
-                Try humming "la la la" or "doo doo doo" for better pitch separation and recognition.
-              </p>
-            </div>
-            <div className="bg-white p-6 rounded-xl border border-gray-100 shadow-sm">
-              <div className="bg-green-50 w-10 h-10 flex items-center justify-center rounded-lg text-green-600 mb-4">
-                <Info size={20} />
+              <div className="flex items-center gap-4 p-4 bg-gray-50 rounded-xl border border-gray-100">
+                <div className="bg-green-100 p-2.5 rounded-lg text-green-600">
+                  <Info size={18} />
+                </div>
+                <div>
+                  <h4 className="font-bold text-gray-900 text-sm">Quiet Room</h4>
+                  <p className="text-xs text-gray-500">Avoid background noise.</p>
+                </div>
               </div>
-              <h3 className="font-semibold text-gray-900 mb-2">Quiet Setting</h3>
-              <p className="text-sm text-gray-500 leading-relaxed">
-                Record in a quiet environment to prevent background noise from affecting the transcription.
-              </p>
-            </div>
-            <div className="bg-white p-6 rounded-xl border border-gray-100 shadow-sm">
-              <div className="bg-purple-50 w-10 h-10 flex items-center justify-center rounded-lg text-purple-600 mb-4">
-                <Play size={20} />
-              </div>
-              <h3 className="font-semibold text-gray-900 mb-2">Short Melodies</h3>
-              <p className="text-sm text-gray-500 leading-relaxed">
-                Aim for 5-15 seconds of melody for the most accurate and musical results.
-              </p>
             </div>
           </div>
         )}
       </main>
 
-      {/* Footer */}
-      <footer className="mt-auto pt-12 pb-6 text-gray-400 text-sm">
-        <p>© 2024 Hum2Sheet. Powered by Gemini AI.</p>
+      {/* Footer - Minimalist */}
+      <footer className="w-full py-6 text-center">
+        <p className="text-[10px] font-bold text-gray-300 uppercase tracking-widest leading-none">
+          Powered by Gemini AI
+        </p>
       </footer>
     </div>
   );
