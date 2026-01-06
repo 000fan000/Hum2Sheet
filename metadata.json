@@ -1,0 +1,7 @@
+{
+  "name": "Hum2Sheet",
+  "description": "Convert your humming or singing into a musical score instantly using AI-powered pitch recognition and musical transcription.",
+  "requestFramePermissions": [
+    "microphone"
+  ]
+}
