@@ -13,3 +13,12 @@ export interface TranscriptionResult {
   key: string;
   timeSignature: string;
 }
+
+export type LLMProvider = 'gemini' | 'openai';
+
+export interface AppSettings {
+  provider: LLMProvider;
+  openaiEndpoint: string;
+  openaiModel: string;
+  openaiKey: string;
+}

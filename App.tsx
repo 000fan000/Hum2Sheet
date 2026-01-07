@@ -1,19 +1,33 @@
 
 import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { Play, Square, Mic, RefreshCcw, Music, Info, Save, ChevronRight, Loader2, X } from 'lucide-react';
+import { Play, Square, Mic, RefreshCcw, Music, Info, Save, ChevronRight, Loader2, X, Settings as SettingsIcon } from 'lucide-react';
 import Visualizer from './components/Visualizer';
 import MusicSheet from './components/MusicSheet';
 import { transcribeMelody } from './services/geminiService';
-import { DetectedNote, TranscriptionResult } from './types';
+import { DetectedNote, TranscriptionResult, AppSettings } from './types';
 import { autoCorrelate, freqToMidi, midiToName } from './utils/audioUtils';
+
+const DEFAULT_SETTINGS: AppSettings = {
+  provider: 'gemini',
+  openaiEndpoint: 'https://api.openai.com/v1',
+  openaiModel: 'gpt-4o',
+  openaiKey: ''
+};
 
 const App: React.FC = () => {
   const [isRecording, setIsRecording] = useState(false);
   const [isTranscribing, setIsTranscribing] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
   const [currentPitch, setCurrentPitch] = useState(-1);
   const [detectedNotes, setDetectedNotes] = useState<DetectedNote[]>([]);
   const [transcription, setTranscription] = useState<TranscriptionResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+  
+  // Settings State
+  const [settings, setSettings] = useState<AppSettings>(() => {
+    const saved = localStorage.getItem('hum2sheet_settings');
+    return saved ? JSON.parse(saved) : DEFAULT_SETTINGS;
+  });
 
   const audioContextRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
@@ -24,6 +38,10 @@ const App: React.FC = () => {
   const noteStartTimeRef = useRef<number>(0);
 
   const detectionFrameRef = useRef<number>();
+
+  useEffect(() => {
+    localStorage.setItem('hum2sheet_settings', JSON.stringify(settings));
+  }, [settings]);
 
   const startPitchDetection = useCallback(() => {
     if (!analyserRef.current || !audioContextRef.current) return;
@@ -147,10 +165,10 @@ const App: React.FC = () => {
   const handleTranscription = async (notes: DetectedNote[]) => {
     setIsTranscribing(true);
     try {
-      const result = await transcribeMelody(notes);
+      const result = await transcribeMelody(notes, settings);
       setTranscription(result);
     } catch (err: any) {
-      setError("AI failed to transcribe your melody. Let's try again.");
+      setError(err.message || "AI failed to transcribe your melody. Let's try again.");
     } finally {
       setIsTranscribing(false);
     }
@@ -165,8 +183,91 @@ const App: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-white sm:bg-gray-50 flex flex-col items-center selection:bg-blue-100">
-      {/* Header - Simple & Compact */}
+    <div className="min-h-screen bg-white sm:bg-gray-50 flex flex-col items-center selection:bg-blue-100 relative">
+      
+      {/* Settings Modal */}
+      {showSettings && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/40 backdrop-blur-sm animate-in fade-in duration-300">
+          <div className="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl animate-in slide-in-from-bottom-10 duration-300">
+            <div className="flex items-center justify-between mb-6">
+              <h2 className="text-xl font-bold text-gray-900">AI Configuration</h2>
+              <button onClick={() => setShowSettings(false)} className="p-2 bg-gray-100 rounded-full text-gray-500 hover:text-gray-900 transition-colors">
+                <X size={20} />
+              </button>
+            </div>
+
+            <div className="space-y-6">
+              <div className="flex bg-gray-100 p-1 rounded-xl">
+                <button 
+                  onClick={() => setSettings(s => ({ ...s, provider: 'gemini' }))}
+                  className={`flex-1 py-2 px-4 rounded-lg font-bold text-sm transition-all ${settings.provider === 'gemini' ? 'bg-white text-blue-600 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}
+                >
+                  Gemini (Default)
+                </button>
+                <button 
+                  onClick={() => setSettings(s => ({ ...s, provider: 'openai' }))}
+                  className={`flex-1 py-2 px-4 rounded-lg font-bold text-sm transition-all ${settings.provider === 'openai' ? 'bg-white text-blue-600 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}
+                >
+                  Custom OpenAI
+                </button>
+              </div>
+
+              {settings.provider === 'openai' && (
+                <div className="space-y-4 animate-in fade-in slide-in-from-top-2 duration-300">
+                  <div className="space-y-1">
+                    <label className="text-xs font-black text-gray-400 uppercase tracking-widest">Base URL</label>
+                    <input 
+                      type="text" 
+                      value={settings.openaiEndpoint}
+                      onChange={e => setSettings(s => ({ ...s, openaiEndpoint: e.target.value }))}
+                      placeholder="https://api.openai.com/v1"
+                      className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-sm focus:ring-2 focus:ring-blue-500 outline-none transition-all"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-black text-gray-400 uppercase tracking-widest">Model ID</label>
+                    <input 
+                      type="text" 
+                      value={settings.openaiModel}
+                      onChange={e => setSettings(s => ({ ...s, openaiModel: e.target.value }))}
+                      placeholder="gpt-4o"
+                      className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-sm focus:ring-2 focus:ring-blue-500 outline-none transition-all"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-black text-gray-400 uppercase tracking-widest">API Key</label>
+                    <input 
+                      type="password" 
+                      value={settings.openaiKey}
+                      onChange={e => setSettings(s => ({ ...s, openaiKey: e.target.value }))}
+                      placeholder="sk-..."
+                      className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-sm focus:ring-2 focus:ring-blue-500 outline-none transition-all"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {settings.provider === 'gemini' && (
+                <div className="p-4 bg-blue-50 rounded-2xl border border-blue-100 flex gap-3 animate-in fade-in duration-300">
+                  <Info size={20} className="text-blue-500 shrink-0 mt-1" />
+                  <p className="text-sm text-blue-700 leading-snug">
+                    Standard mode uses Google Gemini Pro 3 for transcription. No setup required.
+                  </p>
+                </div>
+              )}
+
+              <button 
+                onClick={() => setShowSettings(false)}
+                className="w-full py-4 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold transition-all active:scale-95 shadow-lg shadow-blue-100"
+              >
+                Save Configuration
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Header */}
       <header className="w-full bg-white border-b border-gray-100 px-6 py-4 flex items-center justify-between sticky top-0 z-30">
         <div className="flex items-center gap-2.5">
           <div className="bg-blue-600 p-1.5 rounded-lg text-white">
@@ -174,13 +275,22 @@ const App: React.FC = () => {
           </div>
           <h1 className="text-lg font-bold text-gray-900 tracking-tight">Hum2Sheet</h1>
         </div>
-        <button 
-          onClick={reset}
-          className="p-2 text-gray-400 hover:text-blue-600 active:bg-blue-50 rounded-full transition-all"
-          aria-label="Reset"
-        >
-          <RefreshCcw size={18} />
-        </button>
+        <div className="flex items-center gap-2">
+          <button 
+            onClick={() => setShowSettings(true)}
+            className="p-2 text-gray-400 hover:text-blue-600 active:bg-blue-50 rounded-full transition-all"
+            aria-label="Settings"
+          >
+            <SettingsIcon size={18} />
+          </button>
+          <button 
+            onClick={reset}
+            className="p-2 text-gray-400 hover:text-blue-600 active:bg-blue-50 rounded-full transition-all"
+            aria-label="Reset"
+          >
+            <RefreshCcw size={18} />
+          </button>
+        </div>
       </header>
 
       <main className="w-full max-w-lg flex-1 flex flex-col px-4 py-6 sm:py-10 gap-6">
@@ -253,7 +363,7 @@ const App: React.FC = () => {
               <div className="space-y-2">
                 <h2 className="text-2xl font-bold text-gray-900">Transcribing...</h2>
                 <p className="text-gray-500 max-w-xs mx-auto text-sm">
-                  Our AI is cleaning up the audio and writing your musical score.
+                  Using <span className="text-blue-600 font-bold">{settings.provider === 'gemini' ? 'Gemini Pro' : settings.openaiModel}</span> to write your score.
                 </p>
               </div>
             </div>
@@ -309,7 +419,7 @@ const App: React.FC = () => {
           </div>
         )}
 
-        {/* Info/Tips Section - Mobile Optimized Stacking */}
+        {/* Info/Tips Section */}
         {!isRecording && !isTranscribing && !transcription && (
           <div className="space-y-4 pt-4 border-t border-gray-100">
             <h3 className="text-xs font-black text-gray-300 uppercase tracking-[0.2em] mb-2">Tips for success</h3>
@@ -337,10 +447,9 @@ const App: React.FC = () => {
         )}
       </main>
 
-      {/* Footer - Minimalist */}
       <footer className="w-full py-6 text-center">
         <p className="text-[10px] font-bold text-gray-300 uppercase tracking-widest leading-none">
-          Powered by Gemini AI
+          Powered by Gemini & Custom AI
         </p>
       </footer>
     </div>
